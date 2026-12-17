@@ -1,0 +1,1145 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0f4c75">
+<title>手语助手</title>
+<style>
+/* ============================================================
+   手语助手 · 单文件 H5（可打包进 Android WebView）
+   四页：欢迎页 / 实时翻译 / 手语学习 / 录入新手语
+   存储：IndexedDB（词条 + 手势序列样本），词条数量不设限
+   ============================================================ */
+:root{
+  --navy:#0f4c75; --teal:#0f9d8f;
+  --ink:#12263a; --ink2:#4a6178; --ink3:#8b9db0;
+  --line:#e3eaf2; --bg:#f4f7fb; --card:#fff;
+  --warn:#c2410c; --ok:#2f9e44; --rec:#e03131;
+  --shadow:0 2px 10px rgba(18,38,58,.07);
+  --shadow-l:0 8px 26px rgba(18,38,58,.12);
+}
+*{ box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+html,body{ margin:0; padding:0; }
+body{
+  font-family:"PingFang SC","Noto Sans SC","Microsoft YaHei",system-ui,-apple-system,sans-serif;
+  background:var(--bg); color:var(--ink); font-size:15px; line-height:1.6;
+  -webkit-font-smoothing:antialiased; padding-bottom:env(safe-area-inset-bottom);
+}
+button{ font-family:inherit; cursor:pointer; border:none; background:none; color:inherit; }
+input,textarea,select{ font-family:inherit; font-size:15px; }
+
+.view{ display:none; min-height:100vh; flex-direction:column; }
+.view.active{ display:flex; }
+
+/* ---------- 顶栏 ---------- */
+.topbar{
+  position:sticky; top:0; z-index:30; display:flex; align-items:center; gap:6px;
+  height:52px; padding:0 8px 0 4px; background:var(--navy); color:#fff;
+}
+.back{ width:40px; height:40px; border-radius:12px; display:flex; align-items:center;
+  justify-content:center; font-size:22px; color:#fff; flex:0 0 auto; }
+.back:active{ background:rgba(255,255,255,.16); }
+.topbar h1{ font-size:16px; margin:0; font-weight:600; letter-spacing:.5px; }
+.topbar .right{ margin-left:auto; display:flex; gap:6px; padding-right:6px; }
+.icon-btn{ width:38px; height:38px; border-radius:12px; color:#fff; display:flex;
+  align-items:center; justify-content:center; font-size:18px; }
+.icon-btn:active{ background:rgba(255,255,255,.16); }
+
+.scroll{ padding:16px 16px 28px; flex:1; }
+.card{ background:var(--card); border-radius:16px; box-shadow:var(--shadow); padding:16px; }
+.hint-note{ margin-top:12px; padding:10px 12px; border-radius:12px; background:#fff7ed;
+  color:#9a3412; font-size:12.5px; line-height:1.7; border:1px solid #fed7aa; }
+.hint-blue{ margin-top:12px; padding:10px 12px; border-radius:12px; background:#eff6ff;
+  color:#1e40af; font-size:12.5px; line-height:1.7; border:1px solid #bfdbfe; }
+
+/* ---------- 欢迎页 ---------- */
+#view-home{
+  background:linear-gradient(165deg,#0f4c75 0%,#12608f 45%,#0f9d8f 100%);
+  color:#fff; justify-content:center; align-items:center; padding:32px 20px;
+}
+.home-inner{ width:100%; max-width:420px; display:flex; flex-direction:column; align-items:center; text-align:center; }
+.home-logo{ width:92px; height:92px; border-radius:26px; background:rgba(255,255,255,.14);
+  border:1px solid rgba(255,255,255,.3); display:flex; align-items:center; justify-content:center; margin-bottom:18px; }
+.home-logo svg{ width:52px; height:52px; }
+.home-title{ font-size:29px; font-weight:700; letter-spacing:4px; margin:0 0 8px; }
+.home-sub{ font-size:13.5px; color:rgba(255,255,255,.82); letter-spacing:1.2px; margin:0 0 28px; }
+.menu{ width:100%; display:flex; flex-direction:column; gap:12px; }
+.menu-btn{ width:100%; display:flex; align-items:center; gap:13px; text-align:left;
+  padding:15px 16px; border-radius:18px; background:rgba(255,255,255,.96); color:var(--ink);
+  box-shadow:var(--shadow-l); transition:transform .12s ease; }
+.menu-btn:active{ transform:scale(.975); }
+.menu-ico{ width:44px; height:44px; flex:0 0 44px; border-radius:13px; display:flex;
+  align-items:center; justify-content:center; background:#e8f4ff; color:var(--navy); font-size:21px; }
+.menu-btn.t2 .menu-ico{ background:#e6f7f4; color:var(--teal); }
+.menu-btn.t3 .menu-ico{ background:#f3eeff; color:#7048e8; }
+.menu-txt{ display:flex; flex-direction:column; }
+.menu-txt b{ font-size:15.5px; font-weight:600; }
+.menu-txt small{ color:var(--ink3); font-size:12.3px; margin-top:2px; }
+.menu-arrow{ margin-left:auto; color:#c3d0de; font-size:20px; }
+.home-foot{ margin-top:26px; font-size:11.5px; color:rgba(255,255,255,.6); }
+
+/* ---------- 摄像头区域 ---------- */
+.cam-wrap{ position:relative; width:100%; aspect-ratio:4/3; background:#0b1a26; overflow:hidden; }
+#cam, #rec-cam, #overlay, #rec-overlay{ position:absolute; inset:0; width:100%; height:100%; }
+#cam, #rec-cam{ object-fit:cover; transform:scaleX(-1); }
+#overlay, #rec-overlay{ transform:scaleX(-1); }
+.chip{ position:absolute; left:10px; top:10px; z-index:5; display:flex; align-items:center; gap:8px;
+  padding:6px 12px; border-radius:999px; background:rgba(0,0,0,.55); color:#fff; font-size:13px; }
+.chip .conf{ font-size:11px; color:#8fe3d8; }
+.status{ position:absolute; left:50%; bottom:12px; transform:translateX(-50%); z-index:5;
+  max-width:88%; text-align:center; padding:7px 14px; border-radius:999px; font-size:12.5px;
+  background:rgba(0,0,0,.6); color:#fff; transition:opacity .2s; }
+.status.err{ background:rgba(200,40,40,.82); }
+.status.hide{ opacity:0; }
+.rec-dot{ position:absolute; right:12px; top:12px; z-index:6; padding:5px 10px; border-radius:999px;
+  background:rgba(224,49,49,.9); color:#fff; font-size:12px; display:none; }
+.rec-dot.on{ display:block; }
+
+/* ---------- 句子 & 按钮 ---------- */
+.sentence-box{ margin:12px 16px 0; padding:12px 14px; border-radius:14px; background:#fff;
+  box-shadow:var(--shadow); min-height:66px; display:flex; flex-direction:column; gap:6px; }
+.sentence-label{ font-size:11.5px; color:var(--ink3); letter-spacing:.5px; }
+#sentence{ font-size:17px; font-weight:600; min-height:26px; word-break:break-all; }
+#sentence .ph{ color:#c3d0de; font-weight:400; font-size:14px; }
+.row{ display:flex; gap:10px; margin:12px 16px 0; }
+.btn{ flex:1; height:44px; border-radius:12px; font-size:14.5px; font-weight:600;
+  background:var(--navy); color:#fff; display:flex; align-items:center; justify-content:center; gap:6px; }
+.btn:active{ opacity:.86; }
+.btn.ghost{ background:#fff; color:var(--navy); box-shadow:var(--shadow); }
+.btn.teal{ background:var(--teal); }
+.btn.red{ background:var(--rec); }
+.btn:disabled{ opacity:.45; }
+.btn.sm{ height:38px; font-size:13px; }
+
+/* ---------- 表单 ---------- */
+.field{ margin-top:12px; }
+.field label{ display:block; font-size:12.5px; color:var(--ink3); margin-bottom:6px; }
+.input, .select{
+  width:100%; height:42px; border-radius:10px; border:1px solid var(--line);
+  background:#f8fafc; padding:0 10px; color:var(--ink);
+}
+textarea.input{ height:auto; min-height:64px; padding:10px; line-height:1.65; resize:vertical; }
+.input:focus, .select:focus{ outline:none; border-color:#9cc9ea; background:#fff; }
+.grid2{ display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+
+/* ---------- 手语学习卡片 ---------- */
+.section-title{ display:flex; align-items:center; gap:8px; font-size:13px; font-weight:600;
+  color:var(--ink2); margin:18px 4px 10px; }
+.section-title::after{ content:""; flex:1; height:1px; background:var(--line); }
+.sign-card{ background:#fff; border-radius:16px; box-shadow:var(--shadow); padding:14px;
+  margin-bottom:12px; border-left:4px solid var(--navy); transition:background .2s, border-color .2s; }
+.sign-card.playing{ background:#f0f8ff; border-left-color:var(--teal); }
+.sign-card.missing{ border-left-color:#f59f00; background:#fffdf5; }
+.sign-head{ display:flex; align-items:center; gap:8px; }
+.sign-idx{ width:22px; height:22px; flex:0 0 22px; border-radius:7px; background:var(--navy);
+  color:#fff; font-size:12px; display:flex; align-items:center; justify-content:center; }
+.sign-card.missing .sign-idx{ background:#f59f00; }
+.sign-word{ font-size:19px; font-weight:700; letter-spacing:1px; }
+.sign-pinyin{ font-size:12px; color:var(--ink3); }
+.badge-new{ font-size:11px; padding:2px 8px; border-radius:999px; background:#f3eeff; color:#7048e8; }
+.badge-miss{ font-size:11px; padding:2px 8px; border-radius:999px; background:#fff3bf; color:#8a5a00; }
+.sign-demo{ margin-top:10px; height:96px; border-radius:12px; background:linear-gradient(135deg,#f7fbff,#eef6fb);
+  border:1px dashed #cadff0; display:flex; align-items:center; justify-content:center; gap:10px;
+  color:var(--ink3); font-size:12.3px; text-align:center; padding:8px; }
+.sign-demo svg{ width:46px; height:46px; opacity:.55; }
+.sign-rows{ margin-top:10px; display:flex; flex-direction:column; gap:6px; }
+.sign-row{ display:flex; gap:8px; font-size:13.5px; }
+.sign-row .k{ flex:0 0 48px; color:var(--ink3); font-size:12.3px; padding-top:1px; }
+.sign-row .v{ color:var(--ink); flex:1; }
+.sign-foot{ display:flex; gap:8px; margin-top:12px; }
+.mini{ padding:6px 12px; border-radius:9px; font-size:12.5px; background:#eef4fa;
+  color:var(--navy); border:1px solid #dbe7f2; }
+.mini.solid{ background:var(--navy); color:#fff; border-color:var(--navy); }
+.empty{ text-align:center; padding:30px 20px; color:var(--ink3); font-size:13.5px; }
+
+.quick{ display:flex; flex-wrap:wrap; gap:8px; margin-top:4px; }
+.tag{ padding:6px 12px; border-radius:999px; font-size:12.5px; background:#eef4fa;
+  color:var(--navy); border:1px solid #dbe7f2; }
+.letters{ display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; }
+.letter{ width:32px; height:36px; border-radius:9px; background:#fff; display:flex;
+  align-items:center; justify-content:center; font-size:15px; font-weight:600;
+  color:#8a5a00; border:1px solid #ffe08a; }
+
+/* ---------- 录入页 ---------- */
+.stat-grid{ display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-top:12px; }
+.stat{ background:#fff; border-radius:14px; box-shadow:var(--shadow); padding:12px 10px; text-align:center; }
+.stat b{ display:block; font-size:20px; color:var(--navy); }
+.stat span{ font-size:11.5px; color:var(--ink3); }
+.pill-row{ display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; max-height:112px; overflow:auto; }
+.pill{ font-size:12px; padding:4px 10px; border-radius:999px; background:#eef4fa; color:var(--navy); }
+
+/* ---------- 轻提示 ---------- */
+#toast{ position:fixed; left:50%; bottom:72px; transform:translateX(-50%) translateY(10px);
+  background:rgba(18,38,58,.92); color:#fff; font-size:13px; padding:9px 16px; border-radius:10px;
+  opacity:0; pointer-events:none; transition:opacity .22s, transform .22s; z-index:99; max-width:80%; text-align:center; }
+#toast.show{ opacity:1; transform:translateX(-50%) translateY(0); }
+</style>
+</head>
+<body>
+
+<!-- ==================== 欢迎页 ==================== -->
+<section class="view" id="view-home">
+  <div class="home-inner">
+    <div class="home-logo">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M9 11V5.5a1.5 1.5 0 0 1 3 0V11"/><path d="M12 10.5V4.5a1.5 1.5 0 0 1 3 0V12"/>
+        <path d="M15 12V6.5a1.5 1.5 0 0 1 3 0V14"/><path d="M6 12.5V9a1.5 1.5 0 0 1 3 0v2.5"/>
+        <path d="M6 12.5c0 4.5 3 7.5 6.5 7.5S18 17.5 18 14"/>
+      </svg>
+    </div>
+    <h1 class="home-title">手语助手</h1>
+    <p class="home-sub">实时手语翻译 · 手语学习 · 手势录入</p>
+
+    <div class="menu">
+      <button class="menu-btn" onclick="go('translate')">
+        <span class="menu-ico">◎</span>
+        <span class="menu-txt"><b>实时翻译</b><small>摄像头识别手势，输出文字并朗读</small></span>
+        <span class="menu-arrow">›</span>
+      </button>
+      <button class="menu-btn t2" onclick="go('learn')">
+        <span class="menu-ico">✎</span>
+        <span class="menu-txt"><b>手语学习</b><small>输入句子，看每个词怎么打</small></span>
+        <span class="menu-arrow">›</span>
+      </button>
+      <button class="menu-btn t3" onclick="go('record')">
+        <span class="menu-ico">＋</span>
+        <span class="menu-txt"><b>录入手势</b><small>输入词并录制动作，存入本机词库</small></span>
+        <span class="menu-arrow">›</span>
+      </button>
+    </div>
+
+    <div class="home-foot">智能交互技术实践 · 课程设计　v1.1</div>
+  </div>
+</section>
+
+<!-- ==================== 实时翻译 ==================== -->
+<section class="view" id="view-translate">
+  <header class="topbar">
+    <button class="back" onclick="go('home')">‹</button>
+    <h1>实时翻译</h1>
+    <div class="right"><button class="icon-btn" id="btn-flip">⇄</button></div>
+  </header>
+
+  <div class="cam-wrap">
+    <video id="cam" playsinline muted autoplay></video>
+    <canvas id="overlay"></canvas>
+    <div class="chip" id="chip">等待手势<span class="conf"></span></div>
+    <div class="status" id="status">初始化中…</div>
+  </div>
+
+  <div class="sentence-box">
+    <span class="sentence-label">识别结果</span>
+    <div id="sentence"><span class="ph">把手放进画面，做出已录入的手势…</span></div>
+  </div>
+
+  <div class="row">
+    <button class="btn ghost" onclick="clearSentence()">清空</button>
+    <button class="btn" onclick="speakSentence()">朗读</button>
+  </div>
+
+  <div style="padding:0 16px 24px">
+    <div class="hint-blue" id="dict-tip">词库加载中…</div>
+  </div>
+</section>
+
+<!-- ==================== 手语学习 ==================== -->
+<section class="view" id="view-learn">
+  <header class="topbar">
+    <button class="back" onclick="go('home')">‹</button>
+    <h1>手语学习</h1>
+    <div class="right"><button class="icon-btn" id="btn-fav-list">☆</button></div>
+  </header>
+  <div class="scroll">
+    <div class="card">
+      <textarea class="input" id="sentence-input" placeholder="输入一句话，例如：你好，我需要帮助">你好，我需要帮助</textarea>
+      <div class="quick" id="quick-tags"></div>
+      <div class="row" style="margin:12px 0 0">
+        <button class="btn" onclick="buildSigns()">生成手语</button>
+        <button class="btn ghost" onclick="playAll()">连续演示</button>
+      </div>
+    </div>
+    <div class="section-title">手语分解</div>
+    <div id="sign-list"></div>
+    <div class="hint-note">动作要点为教学示例；你自己录入的词，会按你填写的说明展示。</div>
+  </div>
+</section>
+
+<!-- ==================== 录入手势 ==================== -->
+<section class="view" id="view-record">
+  <header class="topbar">
+    <button class="back" onclick="go('home')">‹</button>
+    <h1>录入手势</h1>
+    <div class="right"><button class="icon-btn" id="btn-export" title="导出词库">⇩</button></div>
+  </header>
+
+  <div class="cam-wrap">
+    <video id="rec-cam" playsinline muted autoplay></video>
+    <canvas id="rec-overlay"></canvas>
+    <div class="rec-dot" id="rec-dot">● 录制中</div>
+    <div class="status" id="rec-status">把手放进画面</div>
+  </div>
+
+  <div class="scroll" style="padding-top:12px">
+    <div class="card">
+      <div class="field" style="margin-top:0">
+        <label>词 / 短句（必填）</label>
+        <input class="input" id="rec-word" placeholder="例如：加油">
+      </div>
+      <div class="grid2">
+        <div class="field">
+          <label>拼音（可选）</label>
+          <input class="input" id="rec-pinyin" placeholder="jiā yóu">
+        </div>
+        <div class="field">
+          <label>手型（可选）</label>
+          <input class="input" id="rec-hand" placeholder="双手握拳">
+        </div>
+      </div>
+      <div class="grid2">
+        <div class="field">
+          <label>位置（可选）</label>
+          <input class="input" id="rec-pos" placeholder="胸前">
+        </div>
+        <div class="field">
+          <label>动作（可选）</label>
+          <input class="input" id="rec-move" placeholder="向上举起两次">
+        </div>
+      </div>
+      <div class="row" style="margin:14px 0 0">
+        <button class="btn red" id="btn-record">录制 1 组动作</button>
+        <button class="btn ghost" id="btn-save">保存词条</button>
+      </div>
+      <div class="stat-grid">
+        <div class="stat"><b id="stat-samples">0</b><span>本次已录</span></div>
+        <div class="stat"><b id="stat-words">0</b><span>词库词条</span></div>
+        <div class="stat"><b id="stat-total">0</b><span>样本总数</span></div>
+      </div>
+      <div class="pill-row" id="word-pills"></div>
+    </div>
+
+    <div class="hint-blue">
+      录制流程：手放进画面 → 点「录制 1 组动作」→ 3 秒倒计时后连续采 12 帧 → 同一动作建议录 3 组以上，识别更稳。
+    </div>
+
+    <div class="row" style="margin:12px 0 0">
+      <button class="btn ghost sm" onclick="document.getElementById('file-import').click()">导入词库 JSON</button>
+      <button class="btn ghost sm" id="btn-export2">导出全部词条</button>
+    </div>
+    <input type="file" id="file-import" accept=".json,application/json" style="display:none">
+  </div>
+</section>
+
+<div id="toast"></div>
+
+<script>
+/* ============================================================
+   0. 通用工具
+   ============================================================ */
+const $ = s => document.querySelector(s);
+const $$ = s => Array.from(document.querySelectorAll(s));
+let toastTimer = null;
+function toast(msg){
+  const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 1800);
+}
+function escapeHtml(s){
+  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function sleep(ms){ return new Promise(r => setTimeout(r, ms)); }
+
+/* ============================================================
+   1. 数据层：IndexedDB（词条 + 手势序列样本）
+   ------------------------------------------------------------
+   words   : { word, pinyin, hand, pos, move, builtin, ts }   主键 word
+   samples : { id(自增), word, seq:[[63维]×12] }              一条 = 一组动作
+   降级：IndexedDB 不可用时退回 localStorage
+   ============================================================ */
+const DB_NAME = 'sign_helper_db';
+const DB_VER = 1;
+let db = null;
+
+function openDB(){
+  return new Promise((resolve, reject) => {
+    if(!('indexedDB' in window)){ reject(new Error('no-indexeddb')); return; }
+    const req = indexedDB.open(DB_NAME, DB_VER);
+    req.onupgradeneeded = e => {
+      const d = e.target.result;
+      if(!d.objectStoreNames.contains('words')){
+        d.createObjectStore('words', { keyPath: 'word' });
+      }
+      if(!d.objectStoreNames.contains('samples')){
+        const s = d.createObjectStore('samples', { keyPath: 'id', autoIncrement: true });
+        s.createIndex('by_word', 'word', { unique: false });
+      }
+    };
+    req.onsuccess = e => resolve(e.target.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+/* 统一读写封装 */
+const Store = {
+  mode: 'idb',
+
+  async allWords(){
+    if(this.mode === 'ls') return JSON.parse(localStorage.getItem('words') || '[]');
+    return new Promise(res => {
+      const rq = db.transaction('words','readonly').objectStore('words').getAll();
+      rq.onsuccess = () => res(rq.result || []);
+      rq.onerror = () => res([]);
+    });
+  },
+
+  async allSamples(){
+    if(this.mode === 'ls') return JSON.parse(localStorage.getItem('samples') || '[]');
+    return new Promise(res => {
+      const rq = db.transaction('samples','readonly').objectStore('samples').getAll();
+      rq.onsuccess = () => res(rq.result || []);
+      rq.onerror = () => res([]);
+    });
+  },
+
+  async putWord(w){
+    if(this.mode === 'ls'){
+      const list = JSON.parse(localStorage.getItem('words') || '[]');
+      const i = list.findIndex(x => x.word === w.word);
+      if(i >= 0) list[i] = w; else list.push(w);
+      localStorage.setItem('words', JSON.stringify(list));
+      return;
+    }
+    return new Promise(res => {
+      const tx = db.transaction('words','readwrite');
+      tx.objectStore('words').put(w);
+      tx.oncomplete = () => res(true);
+    });
+  },
+
+  async addSamples(word, seqs){
+    if(this.mode === 'ls'){
+      const list = JSON.parse(localStorage.getItem('samples') || '[]');
+      seqs.forEach(seq => list.push({ id: Date.now() + Math.random(), word: word, seq: seq }));
+      localStorage.setItem('samples', JSON.stringify(list));
+      return;
+    }
+    return new Promise(res => {
+      const tx = db.transaction('samples','readwrite');
+      const st = tx.objectStore('samples');
+      seqs.forEach(seq => st.add({ word: word, seq: seq }));
+      tx.oncomplete = () => res(true);
+    });
+  },
+
+  async deleteWord(word){
+    if(this.mode === 'ls'){
+      const list = JSON.parse(localStorage.getItem('words') || '[]').filter(w => w.word !== word);
+      localStorage.setItem('words', JSON.stringify(list));
+      const ss = JSON.parse(localStorage.getItem('samples') || '[]').filter(s => s.word !== word);
+      localStorage.setItem('samples', JSON.stringify(ss));
+      return;
+    }
+    return new Promise(res => {
+      const tx = db.transaction(['words','samples'],'readwrite');
+      tx.objectStore('words').delete(word);
+      const idx = tx.objectStore('samples').index('by_word');
+      const rq = idx.openCursor(IDBKeyRange.only(word));
+      rq.onsuccess = e => {
+        const cur = e.target.result;
+        if(cur){ cur.delete(); cur.continue(); }
+      };
+      tx.oncomplete = () => res(true);
+    });
+  }
+};
+
+/* ============================================================
+   2. 内置词条（只有文字说明，样本由用户自己录）
+   ============================================================ */
+const BUILTIN_WORDS = [
+  ['你好','nǐ hǎo','食指、中指并拢指向对方','胸前偏右','横向轻摆两下'],
+  ['谢谢','xiè xie','五指并拢掌心向内','胸前','向下微点两下'],
+  ['对不起','duì bu qǐ','五指并拢贴于胸口','胸口','轻微下压'],
+  ['再见','zài jiàn','五指张开举起','头侧上方','手腕左右摆动'],
+  ['我','wǒ','食指伸直','胸前','指向自己'],
+  ['你','nǐ','食指伸直','胸前','指向对方'],
+  ['需要','xū yào','五指微屈掌心向上','腹前','收回胸前'],
+  ['帮助','bāng zhù','双手握拳拇指向上','胸前','向上托举'],
+  ['学习','xué xí','五指并拢掌心向下','额前','向前翻掌'],
+  ['吃饭','chī fàn','拇指食指捏合','嘴边','反复向内送'],
+  ['喝水','hē shuǐ','五指微屈成杯状','嘴边','后仰一次'],
+  ['老师','lǎo shī','一掌下压一手竖拇指','胸前偏上','拇指轻点'],
+  ['同学','tóng xué','双手食指相对','胸前','并拢轻点'],
+  ['学校','xué xiào','双手成房形','胸前','向下压实'],
+  ['家','jiā','双手搭成三角','头顶前','稳定不动'],
+  ['不','bù','手掌立起掌心朝外','胸前','左右摇动'],
+  ['可以','kě yǐ','五指微屈掌心向下','胸前','向下按一次'],
+  ['喜欢','xǐ huān','拇指食指贴胸口','胸口','向外轻拉'],
+  ['时间','shí jiān','食指轻点另一手腕','腕部','轻叩两下'],
+  ['手机','shǒu jī','拇指小指张开贴耳','耳侧','前后微晃'],
+  ['听不见','tīng bu jiàn','食指指耳后张开','耳侧','向外摆手'],
+  ['请','qǐng','双手掌心向上合拢','胸前','向前伸出'],
+  ['没关系','méi guān xì','拇指食指相捏弹开','胸前','向外弹开'],
+  ['等一下','děng yī xià','五指张开掌心朝前','胸前偏上','轻推一次'],
+  ['手语','shǒu yǔ','双手食指交替转动','胸前','交替环绕'],
+  ['朋友','péng you','双手食指互勾','胸前','勾住拉开'],
+  ['工作','gōng zuò','双手握拳上下相叠','胸前','轻敲两下'],
+  ['加油','jiā yóu','双手握拳','胸前','向上举起两次']
+];
+
+let WORD_MAP = {};      // word -> 词条
+let TEMPLATES = {};     // word -> [序列…]
+
+async function initStore(){
+  try{
+    db = await openDB();
+    Store.mode = 'idb';
+  }catch(e){
+    Store.mode = 'ls';
+    toast('当前环境无 IndexedDB，改用本地存储');
+  }
+
+  const existing = await Store.allWords();
+  if(!existing.length){
+    for(const row of BUILTIN_WORDS){
+      await Store.putWord({
+        word: row[0], pinyin: row[1], hand: row[2], pos: row[3], move: row[4],
+        builtin: true, ts: Date.now()
+      });
+    }
+  }
+  await reloadDict();
+}
+
+/* 把库里的词条与样本读进内存（录入后必须刷新，识别才生效） */
+async function reloadDict(){
+  const words = await Store.allWords();
+  const samples = await Store.allSamples();
+
+  WORD_MAP = {};
+  words.forEach(w => { WORD_MAP[w.word] = w; });
+
+  TEMPLATES = {};
+  samples.forEach(s => {
+    if(!s.seq || !s.seq.length) return;
+    if(!TEMPLATES[s.word]) TEMPLATES[s.word] = [];
+    TEMPLATES[s.word].push(s.seq);
+  });
+
+  refreshStats();
+}
+
+/* ============================================================
+   3. 路由（四视图）
+   ============================================================ */
+const VIEWS = ['home','translate','learn','record'];
+function go(name){
+  if(location.hash === '#/' + name) return;
+  location.hash = '#/' + name;
+}
+function currentView(){
+  const n = (location.hash || '').replace(/^#\/?/, '');
+  return VIEWS.includes(n) ? n : 'home';
+}
+function render(){
+  const cur = currentView();
+  VIEWS.forEach(v => $('#view-' + v).classList.toggle('active', v === cur));
+  window.scrollTo(0, 0);
+
+  if(cur === 'translate') startCamera('cam','overlay','status');
+  else if(cur === 'record') startCamera('rec-cam','rec-overlay','rec-status');
+  else stopCamera();
+
+  if(cur === 'translate'){
+    const nWords = Object.keys(WORD_MAP).length;
+    const nTpl = Object.keys(TEMPLATES).length;
+    $('#dict-tip').textContent = '词库 ' + nWords + ' 个词条，其中 ' + nTpl + ' 个手势可被识别。'
+      + (nTpl ? '' : '先去「录入手势」录一个试试。');
+  }
+  if(cur === 'learn' && !$('#sign-list').dataset.built) buildSigns();
+  if(cur === 'record') refreshStats();
+}
+window.addEventListener('hashchange', render);
+
+/* ============================================================
+   4. 摄像头与关键点
+   ============================================================ */
+const HAND_CONNECTIONS = [
+  [0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],
+  [9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]
+];
+
+let hands = null;
+let running = false;
+let busy = false;
+let lastVideoTime = -1;
+let facing = 'user';
+let stream = null;
+let activeVideo = null, activeCanvas = null, activeStatus = null;
+let lastFrame = null;
+let frameBuffer = [];
+
+function setStatus(el, text, kind){
+  if(!el) return;
+  el.textContent = text || '';
+  el.className = 'status' + (kind ? ' ' + kind : '') + (text ? '' : ' hide');
+}
+
+async function ensureHands(){
+  if(hands || typeof Hands === 'undefined') return;
+  hands = new Hands({
+    locateFile: f => 'https://fastly.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/' + f
+  });
+  hands.setOptions({
+    maxNumHands: 1, modelComplexity: 0,
+    minDetectionConfidence: 0.6, minTrackingConfidence: 0.6
+  });
+  hands.onResults(onResults);
+}
+
+async function startCamera(videoId, canvasId, statusId){
+  const video = document.getElementById(videoId);
+  const canvas = document.getElementById(canvasId);
+  const status = document.getElementById(statusId);
+  if(!video) return;
+  activeVideo = video; activeCanvas = canvas; activeStatus = status;
+  if(running && video.srcObject) return;
+
+  setStatus(status, '正在启动摄像头…');
+  try{
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: facing, width: { ideal: 640 }, height: { ideal: 480 } }, audio: false
+    });
+  }catch(err){
+    setStatus(status, '无法访问摄像头：' + ((err && err.name) || '未知错误'), 'err');
+    return;
+  }
+  video.srcObject = stream;
+  try{ await video.play(); }catch(e){}
+  resizeCanvas(canvas, video);
+
+  setStatus(status, '正在加载识别模型…');
+  await ensureHands();
+  if(!hands){ setStatus(status, '识别库未加载（首次运行需联网）', 'err'); return; }
+
+  setStatus(status, '把手放进画面');
+  running = true;
+  requestAnimationFrame(loop);
+}
+
+function stopCamera(){
+  running = false;
+  if(stream){ stream.getTracks().forEach(t => t.stop()); stream = null; }
+  ['cam','rec-cam'].forEach(id => { const v = document.getElementById(id); if(v) v.srcObject = null; });
+  ['overlay','rec-overlay'].forEach(id => {
+    const c = document.getElementById(id);
+    if(c) c.getContext('2d').clearRect(0, 0, c.width, c.height);
+  });
+  frameBuffer = []; lastFrame = null;
+}
+
+function resizeCanvas(canvas, video){
+  if(!canvas) return;
+  const r = (video || canvas).getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.round(r.width * dpr);
+  canvas.height = Math.round(r.height * dpr);
+}
+window.addEventListener('resize', () => {
+  if(running && activeCanvas && activeVideo) resizeCanvas(activeCanvas, activeVideo);
+});
+
+async function loop(){
+  if(!running) return;
+  const v = activeVideo;
+  if(v && !busy && v.readyState >= 2 && v.currentTime !== lastVideoTime){
+    busy = true; lastVideoTime = v.currentTime;
+    try{ await hands.send({ image: v }); }catch(e){}
+    busy = false;
+  }
+  requestAnimationFrame(loop);
+}
+
+/* 关键点 → 63 维特征：以腕点平移、以手掌尺度缩放 */
+function toFeature(lm){
+  const w = lm[0];
+  const dx = lm[9].x - w.x, dy = lm[9].y - w.y, dz = (lm[9].z || 0) - (w.z || 0);
+  const scale = Math.hypot(dx, dy, dz) || 1e-6;
+  const f = new Array(63);
+  for(let i = 0; i < 21; i++){
+    f[i*3]     = (lm[i].x - w.x) / scale;
+    f[i*3 + 1] = (lm[i].y - w.y) / scale;
+    f[i*3 + 2] = ((lm[i].z || 0) - (w.z || 0)) / scale;
+  }
+  return f;
+}
+
+function onResults(res){
+  const lm = res.multiHandLandmarks && res.multiHandLandmarks[0];
+  drawSkeleton(activeCanvas, lm);
+
+  if(!lm){
+    lastFrame = null;
+    setStatus(activeStatus, '把手放进画面');
+    if(currentView() === 'translate'){ stableLabel = ''; stableCount = 0; }
+    return;
+  }
+  setStatus(activeStatus, '');
+
+  const f = toFeature(lm);
+  lastFrame = f;
+  frameBuffer.push(f);
+  if(frameBuffer.length > 48) frameBuffer.shift();
+
+  if(recording) return;
+  if(currentView() === 'translate') evaluate();
+}
+
+function drawSkeleton(canvas, lm){
+  if(!canvas) return;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if(!lm) return;
+  const W = canvas.width, H = canvas.height;
+  ctx.lineWidth = Math.max(2, W / 240);
+  ctx.strokeStyle = 'rgba(15,157,143,.95)';
+  ctx.lineCap = 'round';
+  HAND_CONNECTIONS.forEach(pair => {
+    ctx.beginPath();
+    ctx.moveTo(lm[pair[0]].x * W, lm[pair[0]].y * H);
+    ctx.lineTo(lm[pair[1]].x * W, lm[pair[1]].y * H);
+    ctx.stroke();
+  });
+  lm.forEach((p, i) => {
+    const tip = [4,8,12,16,20].indexOf(i) >= 0;
+    ctx.beginPath();
+    ctx.arc(p.x * W, p.y * H, tip ? W/90 : W/150, 0, Math.PI * 2);
+    ctx.fillStyle = tip ? '#ffd43b' : '#ffffff';
+    ctx.fill();
+  });
+}
+
+/* ============================================================
+   5. 动作序列匹配：重采样 + DTW
+   ------------------------------------------------------------
+   每条样本 = 12 帧特征序列；识别时取最近 24 帧重采样成 12 帧，
+   与所有模板做 DTW，距离最小且小于阈值者胜出。
+   ============================================================ */
+const SEQ_LEN = 12;
+const DIST_MAX = 0.62;
+const WIN_LEN = 24;
+
+function resample(seq, n){
+  if(seq.length === n) return seq;
+  if(seq.length === 1) return new Array(n).fill(seq[0]);
+  const out = [];
+  for(let i = 0; i < n; i++){
+    const pos = i * (seq.length - 1) / (n - 1);
+    const i0 = Math.floor(pos);
+    const i1 = Math.min(seq.length - 1, i0 + 1);
+    const t = pos - i0;
+    const a = seq[i0], b = seq[i1];
+    const v = new Array(63);
+    for(let k = 0; k < 63; k++) v[k] = a[k] * (1 - t) + b[k] * t;
+    out.push(v);
+  }
+  return out;
+}
+
+function frameDist(a, b){
+  let s = 0;
+  for(let i = 0; i < 63; i++){ const d = a[i] - b[i]; s += d * d; }
+  return Math.sqrt(s / 63);
+}
+
+function dtw(A, B){
+  const n = A.length, m = B.length;
+  const D = [];
+  for(let i = 0; i < n; i++){ D.push(new Array(m).fill(Infinity)); }
+  for(let i = 0; i < n; i++){
+    for(let j = 0; j < m; j++){
+      const cost = frameDist(A[i], B[j]);
+      if(i === 0 && j === 0){ D[i][j] = cost; continue; }
+      const up = i > 0 ? D[i-1][j] : Infinity;
+      const left = j > 0 ? D[i][j-1] : Infinity;
+      const diag = (i > 0 && j > 0) ? D[i-1][j-1] : Infinity;
+      D[i][j] = cost + Math.min(up, left, diag);
+    }
+  }
+  return D[n-1][m-1] / Math.max(n, m);
+}
+
+function matchBuffer(){
+  const words = Object.keys(TEMPLATES);
+  if(!words.length || frameBuffer.length < 6) return null;
+
+  const input = resample(frameBuffer.slice(-WIN_LEN), SEQ_LEN);
+  let best = null, bestDist = Infinity;
+
+  words.forEach(w => {
+    TEMPLATES[w].forEach(tpl => {
+      if(!tpl || !tpl.length) return;
+      const d = dtw(input, tpl);
+      if(d < bestDist){ bestDist = d; best = w; }
+    });
+  });
+  if(!best) return null;
+  const conf = Math.max(0, Math.min(1, 1 - bestDist / (DIST_MAX * 1.8)));
+  return { label: best, dist: bestDist, conf: conf };
+}
+
+const STABLE_NEED = 3;
+let stableLabel = '', stableCount = 0, lastCommitted = '', commitAt = 0;
+let evalTimer = 0;
+
+function evaluate(){
+  const now = performance.now();
+  if(now - evalTimer < 200) return;
+  evalTimer = now;
+
+  const chip = $('#chip');
+  const r = matchBuffer();
+  if(!r){
+    chip.innerHTML = '等待手势<span class="conf"></span>';
+    return;
+  }
+  chip.innerHTML = escapeHtml(r.label) + '<span class="conf">' + Math.round(r.conf * 100) + '%</span>';
+
+  const ok = r.dist <= DIST_MAX;
+  if(ok && r.label === stableLabel){ stableCount++; }
+  else { stableLabel = ok ? r.label : ''; stableCount = ok ? 1 : 0; }
+
+  if(stableCount >= STABLE_NEED && r.label !== lastCommitted && Date.now() - commitAt > 1200){
+    commitWord(r.label);
+    lastCommitted = r.label;
+    commitAt = Date.now();
+  }
+}
+
+/* ============================================================
+   6. 拼句 / 朗读
+   ============================================================ */
+let sentenceWords = [];
+function commitWord(w){
+  sentenceWords.push(w);
+  renderSentence();
+  if(navigator.vibrate) navigator.vibrate(18);
+}
+function renderSentence(){
+  const box = $('#sentence');
+  box.textContent = sentenceWords.length
+    ? sentenceWords.join(' ')
+    : '';
+  if(!sentenceWords.length){
+    box.innerHTML = '<span class="ph">把手放进画面，做出已录入的手势…</span>';
+  }
+}
+function clearSentence(){
+  sentenceWords = []; stableLabel = ''; stableCount = 0; lastCommitted = '';
+  renderSentence(); toast('已清空');
+}
+function speakSentence(){
+  if(!sentenceWords.length){ toast('还没有识别结果'); return; }
+  speak(sentenceWords.join('，'));
+}
+/* 优先 Android 原生 TTS（WebView 无 speechSynthesis），浏览器回退 Web Speech */
+function speak(text){
+  if(window.AndroidTTS && typeof AndroidTTS.speak === 'function'){
+    try{ AndroidTTS.speak(text); return; }catch(e){}
+  }
+  if('speechSynthesis' in window){
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'zh-CN'; u.rate = 0.95;
+    speechSynthesis.cancel();
+    speechSynthesis.speak(u);
+    return;
+  }
+  toast('当前环境不支持朗读');
+}
+
+/* ============================================================
+   7. 录入页：填文字 + 录动作 → 写库
+   ============================================================ */
+let recording = false;
+let pendingSeqs = [];
+
+async function captureSequence(){
+  if(recording) return;
+  if(!running || !activeVideo){ toast('请先让摄像头启动'); return; }
+  if(!lastFrame){ toast('画面里没有手，请把手放进来'); return; }
+
+  recording = true;
+  $('#rec-dot').classList.add('on');
+
+  for(let i = 3; i > 0; i--){
+    setStatus($('#rec-status'), '准备… ' + i);
+    await sleep(700);
+  }
+  setStatus($('#rec-status'), '正在采集动作，请完成手势');
+
+  const seq = [];
+  const T = 12, GAP = 90;
+  for(let i = 0; i < T; i++){
+    if(lastFrame) seq.push(lastFrame.slice());
+    await sleep(GAP);
+  }
+  recording = false;
+  $('#rec-dot').classList.remove('on');
+
+  if(seq.length < 6){
+    setStatus($('#rec-status'), '采集失败，请把手放在画面中', 'err');
+    return;
+  }
+  pendingSeqs.push(seq);
+  setStatus($('#rec-status'), '本次已采集 ' + pendingSeqs.length + ' 组');
+  refreshStats();
+}
+
+async function saveWord(){
+  const word = ($('#rec-word').value || '').trim();
+  if(!word){ toast('请先填写词'); return; }
+  if(!pendingSeqs.length){ toast('至少录制 1 组动作'); return; }
+
+  await Store.putWord({
+    word: word,
+    pinyin: ($('#rec-pinyin').value || '').trim(),
+    hand: ($('#rec-hand').value || '').trim(),
+    pos: ($('#rec-pos').value || '').trim(),
+    move: ($('#rec-move').value || '').trim(),
+    builtin: false,
+    ts: Date.now()
+  });
+  await Store.addSamples(word, pendingSeqs);
+  const n = pendingSeqs.length;
+  pendingSeqs = [];
+
+  await reloadDict();
+  $('#rec-word').value = ''; $('#rec-pinyin').value = '';
+  $('#rec-hand').value = ''; $('#rec-pos').value = ''; $('#rec-move').value = '';
+  $('#sign-list').dataset.built = '';
+  setStatus($('#rec-status'), '已保存「' + word + '」');
+  toast('「' + word + '」已保存 ' + n + ' 组样本');
+}
+
+function refreshStats(){
+  if(!$('#stat-samples')) return;
+  $('#stat-samples').textContent = pendingSeqs.length;
+  $('#stat-words').textContent = Object.keys(WORD_MAP).length;
+  let total = 0;
+  Object.keys(TEMPLATES).forEach(w => { total += TEMPLATES[w].length; });
+  $('#stat-total').textContent = total;
+
+  const words = Object.keys(TEMPLATES);
+  $('#word-pills').innerHTML = words.length
+    ? words.map(w => '<span class="pill">' + escapeHtml(w) + ' ×' + TEMPLATES[w].length + '</span>').join('')
+    : '<span class="pill">还没有任何手势样本</span>';
+}
+
+/* ---------- 导入 / 导出 ---------- */
+async function exportDict(){
+  const words = await Store.allWords();
+  const samples = await Store.allSamples();
+  const payload = { version: 1, exportedAt: new Date().toISOString(), words: words, samples: samples };
+  const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'sign_dict_' + Date.now() + '.json';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+  toast('已导出 ' + words.length + ' 个词条');
+}
+
+async function importDict(file){
+  try{
+    const text = await file.text();
+    const data = JSON.parse(text);
+    if(!data || !Array.isArray(data.words)) throw new Error('JSON 结构不对');
+
+    for(const w of data.words) await Store.putWord(w);
+
+    if(Array.isArray(data.samples)){
+      const byWord = {};
+      data.samples.forEach(s => {
+        if(!s || !s.word || !s.seq) return;
+        if(!byWord[s.word]) byWord[s.word] = [];
+        byWord[s.word].push(s.seq);
+      });
+      for(const w in byWord) await Store.addSamples(w, byWord[w]);
+    }
+    await reloadDict();
+    toast('导入完成：' + data.words.length + ' 个词条');
+  }catch(e){
+    toast('导入失败：' + e.message);
+  }
+}
+
+/* ============================================================
+   8. 学习页：分词 + 渲染（含未收录降级）
+   ============================================================ */
+const QUICK_SENTENCES = ['你好，我需要帮助','谢谢你','老师再见','我学习手语','请等一下'];
+const MAX_WORD_LEN = 4;
+const PUNCT = /[，。！？、；：,.!?;:\s"“”'‘’]/;
+
+function tokenize(text){
+  const tokens = [];
+  let i = 0;
+  while(i < text.length){
+    if(PUNCT.test(text[i])){ i++; continue; }
+    let hit = '';
+    for(let L = Math.min(MAX_WORD_LEN, text.length - i); L >= 1; L--){
+      const seg = text.slice(i, i + L);
+      if(WORD_MAP[seg]){ hit = seg; i += L; break; }
+    }
+    if(hit) tokens.push({ type: 'word', word: hit });
+    else { tokens.push({ type: 'letter', word: text[i] }); i++; }
+  }
+  return tokens;
+}
+
+const HAND_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="#0f4c75" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">' +
+  '<path d="M9 11V5.5a1.5 1.5 0 0 1 3 0V11"/><path d="M12 10.5V4.5a1.5 1.5 0 0 1 3 0V12"/>' +
+  '<path d="M15 12V6.5a1.5 1.5 0 0 1 3 0V14"/><path d="M6 12.5V9a1.5 1.5 0 0 1 3 0v2.5"/>' +
+  '<path d="M6 12.5c0 4.5 3 7.5 6.5 7.5S18 17.5 18 14"/></svg>';
+
+function buildSigns(){
+  const text = ($('#sentence-input').value || '').trim();
+  const list = $('#sign-list');
+  list.dataset.built = '1';
+  if(!text){ list.innerHTML = '<div class="empty">输入一句话后点击「生成手语」</div>'; return; }
+
+  const tokens = tokenize(text);
+  if(!tokens.length){ list.innerHTML = '<div class="empty">没有可解析的内容</div>'; return; }
+
+  let html = '', idx = 0, letters = [];
+
+  const flushLetters = () => {
+    if(!letters.length) return;
+    html += '<div class="sign-card missing">' +
+      '<div class="sign-head"><span class="sign-idx">!</span>' +
+        '<span class="sign-word">未收录</span><span class="badge-miss">降级</span></div>' +
+      '<div class="sign-row" style="margin-top:8px"><span class="k">说明</span>' +
+        '<span class="v">这些字不在词库里，正式版可接手指字母表逐字拼写，当前逐字列出：</span></div>' +
+      '<div class="letters">' + letters.map(c => '<span class="letter">' + escapeHtml(c) + '</span>').join('') + '</div>' +
+      '<div class="sign-foot"><button class="mini solid" onclick="go(\'record\')">去录入手势</button></div>' +
+    '</div>';
+    letters = [];
+  };
+
+  tokens.forEach(tk => {
+    if(tk.type === 'letter'){ letters.push(tk.word); return; }
+    flushLetters();
+    idx++;
+    const d = WORD_MAP[tk.word] || {};
+    const n = (TEMPLATES[tk.word] || []).length;
+    html += '<div class="sign-card" data-word="' + escapeHtml(tk.word) + '">' +
+      '<div class="sign-head"><span class="sign-idx">' + idx + '</span>' +
+        '<span class="sign-word">' + escapeHtml(tk.word) + '</span>' +
+        (d.pinyin ? '<span class="sign-pinyin">' + escapeHtml(d.pinyin) + '</span>' : '') +
+        (d.builtin ? '' : '<span class="badge-new">自建</span>') +
+      '</div>' +
+      '<div class="sign-demo">' + HAND_SVG +
+        '<span>' + (n ? '已录入 ' + n + ' 组动作' : '尚未录入动作示范') + '</span></div>' +
+      '<div class="sign-rows">' +
+        (d.hand ? '<div class="sign-row"><span class="k">手型</span><span class="v">' + escapeHtml(d.hand) + '</span></div>' : '') +
+        (d.pos  ? '<div class="sign-row"><span class="k">位置</span><span class="v">' + escapeHtml(d.pos) + '</span></div>' : '') +
+        (d.move ? '<div class="sign-row"><span class="k">动作</span><span class="v">' + escapeHtml(d.move) + '</span></div>' : '') +
+      '</div>' +
+      '<div class="sign-foot">' +
+        '<button class="mini solid" onclick="playOne(this)">演示这一个</button>' +
+        '<button class="mini" onclick="favWord(\'' + escapeHtml(tk.word) + '\')">收藏</button>' +
+      '</div>' +
+    '</div>';
+  });
+  flushLetters();
+  list.innerHTML = html;
+}
+
+function playOne(btn){
+  const card = btn.closest('.sign-card');
+  $$('.sign-card').forEach(c => c.classList.remove('playing'));
+  card.classList.add('playing');
+  card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  const w = card.dataset.word;
+  if(w) speak(w);
+}
+function playAll(){
+  const cards = $$('.sign-card');
+  if(!cards.length){ toast('请先生成手语'); return; }
+  let i = 0;
+  const step = () => {
+    if(i >= cards.length){
+      cards.forEach(c => c.classList.remove('playing'));
+      toast('演示结束');
+      return;
+    }
+    const card = cards[i];
+    cards.forEach(c => c.classList.remove('playing'));
+    card.classList.add('playing');
+    card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const w = card.dataset.word;
+    if(w) speak(w);
+    i++;
+    setTimeout(step, 2000);
+  };
+  step();
+}
+
+const FAV_KEY = 'sign_fav_v1';
+function favWord(w){
+  let favs = [];
+  try{ favs = JSON.parse(localStorage.getItem(FAV_KEY)) || []; }catch(e){}
+  if(favs.indexOf(w) < 0) favs.push(w);
+  localStorage.setItem(FAV_KEY, JSON.stringify(favs));
+  toast('已收藏「' + w + '」');
+}
+
+/* ============================================================
+   9. 事件绑定与启动
+   ============================================================ */
+$('#btn-flip').addEventListener('click', async () => {
+  facing = facing === 'user' ? 'environment' : 'user';
+  stopCamera();
+  await sleep(120);
+  if(currentView() === 'translate') startCamera('cam','overlay','status');
+  else if(currentView() === 'record') startCamera('rec-cam','rec-overlay','rec-status');
+  toast(facing === 'user' ? '已切换前置摄像头' : '已切换后置摄像头');
+});
+
+$('#btn-record').addEventListener('click', captureSequence);
+$('#btn-save').addEventListener('click', saveWord);
+$('#btn-export').addEventListener('click', exportDict);
+$('#btn-export2').addEventListener('click', exportDict);
+$('#file-import').addEventListener('change', e => {
+  const f = e.target.files && e.target.files[0];
+  if(f) importDict(f);
+  e.target.value = '';
+});
+
+$('#btn-fav-list').addEventListener('click', () => {
+  let favs = [];
+  try{ favs = JSON.parse(localStorage.getItem(FAV_KEY)) || []; }catch(e){}
+  if(!favs.length){ toast('还没有收藏的词'); return; }
+  $('#sentence-input').value = favs.join(' ');
+  buildSigns();
+  toast('已载入收藏：' + favs.length + ' 个词');
+});
+
+$('#quick-tags').innerHTML = QUICK_SENTENCES.map(s =>
+  '<button class="tag" onclick="useQuick(this)">' + escapeHtml(s) + '</button>').join('');
+function useQuick(btn){
+  $('#sentence-input').value = btn.textContent;
+  buildSigns();
+}
+$('#sentence-input').addEventListener('input', () => { $('#sign-list').dataset.built = ''; });
+
+/* 启动：先建库/载词库，再渲染首屏 */
+(async function boot(){
+  await initStore();
+  render();
+})();
+</script>
+
+<!-- MediaPipe Hands（UMD，模型走 jsDelivr） -->
+<script src="https://fastly.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js" crossorigin="anonymous"></script>
+</body>
+</html>
