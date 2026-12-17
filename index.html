@@ -174,6 +174,27 @@ textarea.input{ height:auto; min-height:64px; padding:10px; line-height:1.65; re
   background:rgba(18,38,58,.92); color:#fff; font-size:13px; padding:9px 16px; border-radius:10px;
   opacity:0; pointer-events:none; transition:opacity .22s, transform .22s; z-index:99; max-width:80%; text-align:center; }
 #toast.show{ opacity:1; transform:translateX(-50%) translateY(0); }
+
+/* ---------- 词库管理 / 删除 ---------- */
+.manage-row{ display:flex; align-items:center; gap:10px; padding:11px 2px; border-bottom:1px solid var(--line); }
+.manage-row:last-child{ border-bottom:none; }
+.manage-info{ flex:1; min-width:0; }
+.manage-info b{ font-size:14.5px; font-weight:600; }
+.manage-info .meta{ font-size:11.5px; color:var(--ink3); margin-top:1px; }
+.del-btn{ flex:0 0 auto; height:32px; padding:0 13px; border-radius:9px; font-size:12.5px;
+  color:var(--rec); background:#fff5f5; border:1px solid #ffd6d6; }
+.del-btn:active{ background:#ffe3e3; }
+.del-btn.mini{ height:34px; padding:0 12px; }
+
+.modal-mask{ position:fixed; inset:0; z-index:200; display:none; align-items:center; justify-content:center;
+  padding:28px; background:rgba(10,22,36,.45); }
+.modal-mask.show{ display:flex; }
+.modal{ width:100%; max-width:330px; background:#fff; border-radius:18px; padding:22px 20px 18px;
+  box-shadow:var(--shadow-l); }
+.modal h3{ font-size:16.5px; margin:0 0 8px; }
+.modal p{ font-size:13.5px; color:var(--ink2); margin:0 0 18px; line-height:1.7; }
+.modal .mrow{ display:flex; gap:10px; }
+.modal .mrow .btn{ flex:1; height:40px; font-size:14px; }
 </style>
 </head>
 <body>
@@ -318,6 +339,12 @@ textarea.input{ height:auto; min-height:64px; padding:10px; line-height:1.65; re
       <div class="pill-row" id="word-pills"></div>
     </div>
 
+    <div class="card" style="margin-top:12px">
+      <div class="section-title" style="margin:2px 0 6px">词库管理（删除手势）</div>
+      <div id="manage-list"></div>
+      <div class="hint-note" style="margin-top:10px">删除会同时移除该词的文字说明和全部动作样本，且无法恢复；内置词也可删除。</div>
+    </div>
+
     <div class="hint-blue">
       录制流程：手放进画面 → 点「录制 1 组动作」→ 3 秒倒计时后连续采 12 帧 → 同一动作建议录 3 组以上，识别更稳。
     </div>
@@ -329,6 +356,18 @@ textarea.input{ height:auto; min-height:64px; padding:10px; line-height:1.65; re
     <input type="file" id="file-import" accept=".json,application/json" style="display:none">
   </div>
 </section>
+
+<!-- 删除确认弹窗 -->
+<div class="modal-mask" id="confirm-mask">
+  <div class="modal">
+    <h3 id="cf-title">删除手势</h3>
+    <p id="cf-msg"></p>
+    <div class="mrow">
+      <button class="btn ghost" id="cf-cancel">取消</button>
+      <button class="btn red" id="cf-ok">确认删除</button>
+    </div>
+  </div>
+</div>
 
 <div id="toast"></div>
 
@@ -933,6 +972,81 @@ function refreshStats(){
   $('#word-pills').innerHTML = words.length
     ? words.map(w => '<span class="pill">' + escapeHtml(w) + ' ×' + TEMPLATES[w].length + '</span>').join('')
     : '<span class="pill">还没有任何手势样本</span>';
+
+  renderManageList();
+}
+
+/* ---------- 词库管理：删除手势 ---------- */
+function renderManageList(){
+  const box = $('#manage-list');
+  if(!box) return;
+  const words = Object.keys(WORD_MAP).sort((a, b) => {
+    const na = (TEMPLATES[a] || []).length, nb = (TEMPLATES[b] || []).length;
+    if(na !== nb) return nb - na;
+    return a.localeCompare(b, 'zh');
+  });
+  if(!words.length){
+    box.innerHTML = '<div class="empty">词库为空</div>';
+    return;
+  }
+  box.innerHTML = words.map(w => {
+    const d = WORD_MAP[w] || {};
+    const n = (TEMPLATES[w] || []).length;
+    const meta = [
+      d.pinyin ? escapeHtml(d.pinyin) : '',
+      n ? n + ' 组动作样本' : '无动作样本',
+      d.builtin ? '内置词' : '自建词'
+    ].filter(Boolean).join(' · ');
+    return '<div class="manage-row">' +
+      '<div class="manage-info"><b>' + escapeHtml(w) + '</b>' +
+      '<div class="meta">' + meta + '</div></div>' +
+      '<button class="del-btn" data-del="' + escapeHtml(w) + '">删除</button>' +
+    '</div>';
+  }).join('');
+}
+
+let pendingDeleteWord = null;
+function askDelete(word){
+  if(!word) return;
+  pendingDeleteWord = word;
+  const n = (TEMPLATES[word] || []).length;
+  $('#cf-title').textContent = '删除「' + word + '」？';
+  $('#cf-msg').textContent = n
+    ? '将同时删除该词的文字说明和 ' + n + ' 组动作样本，删除后无法恢复。'
+    : '该词没有录制动作样本，将仅删除词条说明，删除后无法恢复。';
+  $('#confirm-mask').classList.add('show');
+}
+function closeConfirm(){
+  $('#confirm-mask').classList.remove('show');
+  pendingDeleteWord = null;
+}
+async function confirmDelete(){
+  const word = pendingDeleteWord;
+  if(!word) return;
+  await Store.deleteWord(word);
+
+  /* 同步清理收藏 */
+  try{
+    const favs = JSON.parse(localStorage.getItem(FAV_KEY) || '[]');
+    if(favs.indexOf(word) >= 0){
+      localStorage.setItem(FAV_KEY, JSON.stringify(favs.filter(x => x !== word)));
+    }
+  }catch(e){}
+
+  await reloadDict();
+  refreshStats();
+
+  /* 若该词已在识别结果中，同步移除 */
+  if(sentenceWords.indexOf(word) >= 0){
+    sentenceWords = sentenceWords.filter(w => w !== word);
+    renderSentence();
+  }
+  if(lastCommitted === word){ lastCommitted = ''; stableLabel = ''; stableCount = 0; }
+
+  $('#sign-list').dataset.built = '';
+  if(currentView() === 'learn') buildSigns();
+  closeConfirm();
+  toast('已删除「' + word + '」');
 }
 
 /* ---------- 导入 / 导出 ---------- */
@@ -1047,6 +1161,7 @@ function buildSigns(){
       '<div class="sign-foot">' +
         '<button class="mini solid" onclick="playOne(this)">演示这一个</button>' +
         '<button class="mini" onclick="favWord(\'' + escapeHtml(tk.word) + '\')">收藏</button>' +
+        '<button class="mini del-btn" onclick="askDelete(\'' + escapeHtml(tk.word) + '\')">删除</button>' +
       '</div>' +
     '</div>';
   });
@@ -1122,6 +1237,17 @@ $('#btn-fav-list').addEventListener('click', () => {
   $('#sentence-input').value = favs.join(' ');
   buildSigns();
   toast('已载入收藏：' + favs.length + ' 个词');
+});
+
+/* 删除确认弹窗 + 列表删除按钮（事件委托） */
+$('#cf-cancel').addEventListener('click', closeConfirm);
+$('#cf-ok').addEventListener('click', confirmDelete);
+$('#confirm-mask').addEventListener('click', e => {
+  if(e.target === $('#confirm-mask')) closeConfirm();
+});
+document.addEventListener('click', e => {
+  const btn = e.target.closest('[data-del]');
+  if(btn) askDelete(btn.dataset.del);
 });
 
 $('#quick-tags').innerHTML = QUICK_SENTENCES.map(s =>
